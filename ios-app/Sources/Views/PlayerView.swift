@@ -6,6 +6,7 @@ struct PlayerView: View {
     @EnvironmentObject var player: AudioPlayerManager
     @EnvironmentObject var assistant: VoiceAssistantManager
     @EnvironmentObject var settings: AppSettings
+    @StateObject private var pipManager = FloatingSubtitlePiPManager.shared
 
     @State private var selectedPhrase: (phrase: PhraseNote, segment: TranscriptSegment)?
     @State private var wordLookupSegment: TranscriptSegment?
@@ -26,7 +27,14 @@ struct PlayerView: View {
                     ContentUnavailableView("未加载播客", systemImage: "headphones")
                 }
             }
-            .background(Color(red: 0.06, green: 0.07, blue: 0.09).ignoresSafeArea())
+            .background(
+                ZStack {
+                    Color(red: 0.06, green: 0.07, blue: 0.09).ignoresSafeArea()
+                    PiPHostView()
+                        .frame(width: 2, height: 2)
+                        .opacity(0.01)
+                }
+            )
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -78,58 +86,78 @@ struct PlayerView: View {
     // MARK: - Top controls
 
     private func topControls(episode: EpisodeManifest) -> some View {
-        HStack(spacing: 8) {
-            Picker("字幕", selection: Binding(
-                get: { settings.subtitleMode },
-                set: { settings.subtitleMode = $0 }
-            )) {
-                ForEach(SubtitleDisplayMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Picker("字幕", selection: Binding(
+                    get: { settings.subtitleMode },
+                    set: {
+                        settings.subtitleMode = $0
+                        LiveActivityManager.shared.updateIfActive(
+                            episode: player.currentEpisode,
+                            segmentIndex: player.currentSegmentIndex,
+                            isPlaying: player.isPlaying
+                        )
+                        pipManager.renderCurrentSubtitle()
+                    }
+                )) {
+                    ForEach(SubtitleDisplayMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
                 }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 180)
+                .pickerStyle(.segmented)
+                .frame(width: 156)
 
-            Spacer()
+                if pipManager.isSupported {
+                    Button {
+                        pipManager.togglePiP()
+                    } label: {
+                        Label(pipManager.isPiPActive ? "悬浮中" : "悬浮窗", systemImage: "pip.enter")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(pipManager.isPiPActive ? .purple : .blue)
+                }
 
-            if episode.effectiveIntroSkip > 5 {
+                if episode.effectiveIntroSkip > 5 {
+                    Button {
+                        player.skipIntro()
+                    } label: {
+                        Label("跳片头", systemImage: "forward.end")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
                 Button {
-                    player.skipIntro()
+                    player.isShadowingMode.toggle()
+                    if !player.isShadowingMode { player.cancelShadowingPause() }
                 } label: {
-                    Label("跳片头", systemImage: "forward.end")
-                        .font(.caption.weight(.medium))
+                    Label(
+                        player.shadowingCountdown > 0 ? String(format: "跟读 %.0fs", ceil(player.shadowingCountdown)) : "跟读",
+                        systemImage: "waveform.and.mic"
+                    )
+                    .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-            }
+                .tint(player.isShadowingMode ? .green : .gray)
 
-            Button {
-                player.isShadowingMode.toggle()
-                if !player.isShadowingMode { player.cancelShadowingPause() }
-            } label: {
-                Label(
-                    player.shadowingCountdown > 0 ? String(format: "跟读 %.0fs", ceil(player.shadowingCountdown)) : "跟读",
-                    systemImage: "waveform.and.mic"
-                )
-                .font(.caption.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .tint(player.isShadowingMode ? .green : .gray)
-
-            if let quiz = episode.quiz, !quiz.isEmpty {
-                Button {
-                    showSpokenQuiz = true
-                } label: {
-                    Label("口语小测", systemImage: "mic.badge.plus")
-                        .font(.caption.weight(.semibold))
+                if let quiz = episode.quiz, !quiz.isEmpty {
+                    Button {
+                        showSpokenQuiz = true
+                    } label: {
+                        Label("口语小测", systemImage: "mic.badge.plus")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(.orange)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .tint(.orange)
             }
+            .padding(.horizontal, 14)
         }
-        .padding(.horizontal, 14)
         .padding(.vertical, 8)
     }
 

@@ -293,6 +293,7 @@ final class AudioPlayerManager: ObservableObject {
             currentSegmentIndex = newIdx
             updateNowPlayingInfo()
             LiveActivityManager.shared.updateIfActive(episode: currentEpisode, segmentIndex: newIdx, isPlaying: isPlaying)
+            FloatingSubtitlePiPManager.shared.renderCurrentSubtitle()
         }
     }
 

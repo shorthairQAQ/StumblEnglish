@@ -65,6 +65,7 @@ final class LiveActivityManager: ObservableObject {
             speakerColorHex: sp.color ?? "#4F8EF7",
             enText: seg?.en ?? episode.title,
             zhText: seg?.zh ?? "",
+            subtitleMode: AppSettings.shared.subtitleMode.rawValue,
             isPlaying: isPlaying,
             progressText: "\(clamped + 1)/\(max(episode.segments.count, 1))"
         )

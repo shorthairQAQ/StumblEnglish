@@ -7,6 +7,7 @@ struct StumblActivityAttributes: ActivityAttributes {
         var speakerColorHex: String
         var enText: String
         var zhText: String
+        var subtitleMode: String // "bilingual" | "english_only" | "blind"
         var isPlaying: Bool
         var progressText: String
     }

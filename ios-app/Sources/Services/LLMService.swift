@@ -132,4 +132,78 @@ final class LLMService {
         let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
         return decoded.choices.first?.message.content.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
+
+    struct QuizFeedback: Codable {
+        let score: Int
+        let feedbackZh: String
+        let upgradedEn: String
+    }
+
+    func evaluateSpokenAnswer(question: QuizQuestion, userAnswerEn: String) async throws -> QuizFeedback {
+        let settings = AppSettings.shared
+        let apiKey = settings.llmAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else {
+            return QuizFeedback(
+                score: 8,
+                feedbackZh: "未配置 AI API Key，暂无法在线纠错。你可以对照下方参考答案跟读练习！",
+                upgradedEn: question.sampleAnswer ?? "That's a great way to practice!"
+            )
+        }
+
+        var base = settings.llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasSuffix("/") { base.removeLast() }
+        guard let url = URL(string: "\(base)/chat/completions") else {
+            throw URLError(.badURL)
+        }
+
+        let targets = (question.targetPhrases ?? []).joined(separator: ", ")
+        let systemPrompt = """
+        你是一位温和、地道的美式英语口语教练。用户刚听完一期英语播客，正在用英文口语回答听后小测问题。
+        请严格返回 JSON 对象（不要加 ```json 代码块），包含 3 个字段：
+        - "score": 1到10的整数评分
+        - "feedbackZh": 简短口语化的中文点评（2~3句，先肯定，再指出1~2个语法或地道度改进点，不要用Markdown）
+        - "upgradedEn": 把用户的回答润色升级为一句自然地道的美式口语表达（尽量自然融入目标短语，方便用户跟读）
+        """
+
+        let userPrompt = """
+        问题：\(question.questionEn)
+        推荐目标短语：\(targets)
+        用户的英文口语回答：\(userAnswerEn)
+        """
+
+        let body = ChatRequest(
+            model: settings.llmModel.trimmingCharacters(in: .whitespacesAndNewlines),
+            messages: [
+                ChatMessage(role: "system", content: systemPrompt),
+                ChatMessage(role: "user", content: userPrompt)
+            ],
+            temperature: 0.4,
+            max_tokens: 320
+        )
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONEncoder().encode(body)
+
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
+        var raw = decoded.choices.first?.message.content.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw.hasPrefix("```") {
+            raw = raw.replacingOccurrences(of: "```json", with: "")
+                .replacingOccurrences(of: "```", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let jsonData = raw.data(using: .utf8),
+           let parsed = try? JSONDecoder().decode(QuizFeedback.self, from: jsonData) {
+            return parsed
+        }
+        return QuizFeedback(
+            score: 8,
+            feedbackZh: raw.isEmpty ? "表达很不错！继续加油。" : raw,
+            upgradedEn: question.sampleAnswer ?? userAnswerEn
+        )
+    }
 }

@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MACCATALYST: NO
 targets:
@@ -17,7 +17,11 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
+      - path: Shared
       - path: Sources
+    dependencies:
+      - target: StumblWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.stumblenglish
@@ -27,11 +31,34 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         ENABLE_PREVIEWS: YES
+
+  StumblWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Shared
+      - path: WidgetExtension/Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.stumblenglish.widget
+        PRODUCT_NAME: StumblWidget
+        INFOPLIST_FILE: WidgetExtension/Info.plist
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+
 schemes:
   StumblEnglish:
     build:
       targets:
         StumblEnglish: all
+        StumblWidget: all
     run:
       config: Debug
     archive:

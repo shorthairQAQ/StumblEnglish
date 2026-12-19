@@ -9,6 +9,7 @@ struct PlayerView: View {
 
     @State private var selectedPhrase: (phrase: PhraseNote, segment: TranscriptSegment)?
     @State private var wordLookupSegment: TranscriptSegment?
+    @State private var showSpokenQuiz = false
     @State private var autoScroll = true
 
     private let speeds: [Float] = [0.75, 1.0, 1.25, 1.5]
@@ -66,6 +67,11 @@ struct PlayerView: View {
                         .presentationDetents([.medium, .large])
                 }
             }
+            .sheet(isPresented: $showSpokenQuiz) {
+                if let ep = player.currentEpisode {
+                    SpokenQuizView(episode: ep)
+                }
+            }
         }
     }
 
@@ -98,14 +104,30 @@ struct PlayerView: View {
             }
 
             Button {
-                autoScroll.toggle()
+                player.isShadowingMode.toggle()
+                if !player.isShadowingMode { player.cancelShadowingPause() }
             } label: {
-                Image(systemName: autoScroll ? "arrow.down.to.line.compact" : "hand.raised")
-                    .font(.caption)
+                Label(
+                    player.shadowingCountdown > 0 ? String(format: "跟读 %.0fs", ceil(player.shadowingCountdown)) : "跟读",
+                    systemImage: "waveform.and.mic"
+                )
+                .font(.caption.weight(.medium))
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .tint(autoScroll ? .blue : .gray)
+            .tint(player.isShadowingMode ? .green : .gray)
+
+            if let quiz = episode.quiz, !quiz.isEmpty {
+                Button {
+                    showSpokenQuiz = true
+                } label: {
+                    Label("口语小测", systemImage: "mic.badge.plus")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(.orange)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -158,6 +180,24 @@ struct PlayerView: View {
                     .foregroundStyle(.white.opacity(0.9))
                     .lineLimit(3)
             }
+            if player.didFinishEpisode, let quiz = player.currentEpisode?.quiz, !quiz.isEmpty {
+                Button {
+                    showSpokenQuiz = true
+                } label: {
+                    HStack {
+                        Image(systemName: "sparkles")
+                        Text("本集听完啦！点这里开始 2 分钟英文口语小测（\(quiz.count) 题）")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }
+                    .padding(10)
+                    .background(Color.orange.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundStyle(.orange)
+                }
+                .buttonStyle(.plain)
+            }
+
             if let permErr = assistant.permissionError {
                 Text(permErr)
                     .font(.caption2)

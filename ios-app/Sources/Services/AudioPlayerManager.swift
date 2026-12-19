@@ -21,6 +21,9 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
     @Published var isSingleSentenceLoop = false
+    @Published var isShadowingMode = false
+    @Published private(set) var shadowingCountdown: Double = 0
+    @Published private(set) var didFinishEpisode = false
     @Published var sleepTimerRemainingSeconds: Int? = nil
 
     /// Hook invoked when user double-pinches FreeBuds Pro 3 (Next Track remote command)
@@ -29,6 +32,9 @@ final class AudioPlayerManager: ObservableObject {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var clipEndTime: Double?
+    private var clipCompletion: (() -> Void)?
+    private var shadowingTimer: Timer?
+    private var lastShadowedSegmentId: Int?
     private var sleepTimer: Timer?
     private var endObserver: Any?
 
@@ -63,7 +69,11 @@ final class AudioPlayerManager: ObservableObject {
         guard FileManager.default.fileExists(atPath: audioURL.path) else { return }
 
         stopObserving()
+        cancelShadowingPause()
         clipEndTime = nil
+        clipCompletion = nil
+        didFinishEpisode = false
+        lastShadowedSegmentId = nil
         currentEpisode = episode
         duration = episode.duration
 
@@ -88,6 +98,7 @@ final class AudioPlayerManager: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.isPlaying = false
+                self?.didFinishEpisode = true
                 self?.updateNowPlayingInfo()
             }
         }
@@ -102,17 +113,23 @@ final class AudioPlayerManager: ObservableObject {
 
     func play() {
         guard let player else { return }
+        cancelShadowingPause()
         clipEndTime = nil
         player.play()
         player.rate = playbackRate
         isPlaying = true
         updateNowPlayingInfo()
+        if let ep = currentEpisode {
+            LiveActivityManager.shared.startOrUpdate(episode: ep, segmentIndex: currentSegmentIndex, isPlaying: true)
+        }
     }
 
     func pause() {
+        cancelShadowingPause()
         player?.pause()
         isPlaying = false
         updateNowPlayingInfo()
+        LiveActivityManager.shared.updateIfActive(episode: currentEpisode, segmentIndex: currentSegmentIndex, isPlaying: false)
     }
 
     func togglePlayPause() {
@@ -158,16 +175,27 @@ final class AudioPlayerManager: ObservableObject {
         jumpToSegment(index: min(ep.segments.count - 1, currentSegmentIndex + 1), autoPlay: true)
     }
 
-    func playBookmarkClip(_ bookmark: BookmarkItem, store: EpisodeStore) {
-        guard let ep = store.episodes.first(where: { $0.id == bookmark.episodeId }) else { return }
+    func playBookmarkClip(_ bookmark: BookmarkItem, store: EpisodeStore, onComplete: (() -> Void)? = nil) {
+        guard let ep = store.episodes.first(where: { $0.id == bookmark.episodeId }) else {
+            onComplete?()
+            return
+        }
         if currentEpisode?.id != ep.id {
             load(episode: ep, store: store, autoPlay: false)
         }
+        cancelShadowingPause()
+        clipCompletion = onComplete
         clipEndTime = bookmark.end + 0.15
         seek(to: max(0, bookmark.start - 0.05))
         player?.play()
         player?.rate = playbackRate
         isPlaying = true
+    }
+
+    func cancelShadowingPause() {
+        shadowingTimer?.invalidate()
+        shadowingTimer = nil
+        shadowingCountdown = 0
     }
 
     // MARK: - Context lookup with 2–3s lookback for fast podcast speech
@@ -234,7 +262,10 @@ final class AudioPlayerManager: ObservableObject {
 
         if let clipEnd = clipEndTime, seconds >= clipEnd {
             clipEndTime = nil
+            let done = clipCompletion
+            clipCompletion = nil
             pause()
+            done?()
             return
         }
 
@@ -246,10 +277,44 @@ final class AudioPlayerManager: ObservableObject {
             }
         }
 
+        // Shadowing mode: pause briefly at the end of each sentence so user can repeat aloud
+        if isShadowingMode, isPlaying, shadowingTimer == nil, let ep = currentEpisode, currentSegmentIndex < ep.segments.count {
+            let cur = ep.segments[currentSegmentIndex]
+            if seconds >= cur.end - 0.05, lastShadowedSegmentId != cur.id {
+                lastShadowedSegmentId = cur.id
+                let pauseSec = max(2.0, min(8.0, (cur.end - cur.start) * 1.15))
+                startShadowingPause(duration: pauseSec)
+                return
+            }
+        }
+
         let newIdx = segmentIndex(at: seconds)
         if newIdx != currentSegmentIndex {
             currentSegmentIndex = newIdx
             updateNowPlayingInfo()
+            LiveActivityManager.shared.updateIfActive(episode: currentEpisode, segmentIndex: newIdx, isPlaying: isPlaying)
+        }
+    }
+
+    private func startShadowingPause(duration: Double) {
+        player?.pause()
+        isPlaying = false
+        shadowingCountdown = duration
+        shadowingTimer?.invalidate()
+        shadowingTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard let self else { timer.invalidate(); return }
+                if self.shadowingCountdown <= 0.1 {
+                    timer.invalidate()
+                    self.shadowingTimer = nil
+                    self.shadowingCountdown = 0
+                    if self.isShadowingMode {
+                        self.play()
+                    }
+                } else {
+                    self.shadowingCountdown -= 0.1
+                }
+            }
         }
     }
 

@@ -38,14 +38,15 @@ final class FloatingSubtitlePiPManager: NSObject, ObservableObject {
         if pipController.isPictureInPictureActive {
             pipController.stopPictureInPicture()
         } else {
-            renderCurrentSubtitle()
+            renderCurrentSubtitle(force: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 pipController.startPictureInPicture()
             }
         }
     }
 
-    func renderCurrentSubtitle() {
+    func renderCurrentSubtitle(force: Bool = false) {
+        guard force || isPiPActive else { return }
         let player = AudioPlayerManager.shared
         guard let ep = player.currentEpisode, !ep.segments.isEmpty else { return }
         let idx = max(0, min(player.currentSegmentIndex, ep.segments.count - 1))
@@ -61,7 +62,9 @@ final class FloatingSubtitlePiPManager: NSObject, ObservableObject {
             mode: mode,
             progress: "\(idx + 1)/\(ep.segments.count)"
         ) {
-            displayLayer.flush()
+            if displayLayer.status == .failed {
+                displayLayer.flush()
+            }
             displayLayer.enqueue(sampleBuffer)
         }
     }
@@ -96,7 +99,8 @@ final class FloatingSubtitlePiPManager: NSObject, ObservableObject {
         var pixelBuffer: CVPixelBuffer?
         let attrs: [String: Any] = [
             kCVPixelBufferCGImageCompatibilityKey as String: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
         ]
         guard CVPixelBufferCreate(
             kCFAllocatorDefault,
@@ -258,7 +262,7 @@ extension FloatingSubtitlePiPManager: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         Task { @MainActor in
             self.isPiPActive = true
-            self.renderCurrentSubtitle()
+            self.renderCurrentSubtitle(force: true)
             self.startKeepAlive()
         }
     }

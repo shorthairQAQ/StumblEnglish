@@ -3,13 +3,24 @@ import Combine
 import Foundation
 import MediaPlayer
 
+/// Isolated high-frequency playback clock so scrubber updates never trigger full PlayerView re-renders.
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published var currentTime: Double = 0
+}
+
 @MainActor
 final class AudioPlayerManager: ObservableObject {
     static let shared = AudioPlayerManager()
 
+    let clock = PlaybackClock()
+
     @Published private(set) var currentEpisode: EpisodeManifest?
     @Published private(set) var isPlaying = false
-    @Published private(set) var currentTime: Double = 0
+    var currentTime: Double {
+        get { clock.currentTime }
+        set { clock.currentTime = newValue }
+    }
     @Published private(set) var duration: Double = 0
     @Published private(set) var currentSegmentIndex: Int = 0
     @Published var playbackRate: Float = 1.0 {

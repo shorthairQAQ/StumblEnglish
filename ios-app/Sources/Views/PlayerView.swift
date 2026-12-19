@@ -4,7 +4,6 @@ struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var store: EpisodeStore
     @EnvironmentObject var player: AudioPlayerManager
-    @EnvironmentObject var assistant: VoiceAssistantManager
     @EnvironmentObject var settings: AppSettings
     @StateObject private var pipManager = FloatingSubtitlePiPManager.shared
 
@@ -13,16 +12,18 @@ struct PlayerView: View {
     @State private var showSpokenQuiz = false
     @State private var autoScroll = true
 
-    private let speeds: [Float] = [0.75, 1.0, 1.25, 1.5]
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let ep = player.currentEpisode {
                     topControls(episode: ep)
-                    voiceAssistantBanner
+                    VoiceAssistantBannerView(
+                        didFinishEpisode: player.didFinishEpisode,
+                        quizCount: ep.quiz?.count ?? 0,
+                        onOpenQuiz: { showSpokenQuiz = true }
+                    )
                     transcriptList(episode: ep)
-                    bottomPlayerControls(episode: ep)
+                    BottomPlaybackBar(player: player, clock: player.clock)
                 } else {
                     ContentUnavailableView("未加载播客", systemImage: "headphones")
                 }
@@ -162,82 +163,6 @@ struct PlayerView: View {
         .padding(.vertical, 8)
     }
 
-    // MARK: - Voice Assistant HUD
-
-    private var voiceAssistantBanner: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Button {
-                    settings.voiceMode = (settings.voiceMode == .alwaysOn) ? .earbudPinch : .alwaysOn
-                    assistant.syncModeWithSettings()
-                } label: {
-                    Label(
-                        settings.voiceMode.shortLabel,
-                        systemImage: settings.voiceMode == .alwaysOn ? "waveform.circle.fill" : "airpodspro"
-                    )
-                    .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(settings.voiceMode == .alwaysOn ? .green : .indigo)
-                .controlSize(.small)
-
-                Text(assistant.state.statusText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Spacer()
-
-                Button {
-                    assistant.triggerManualListening()
-                } label: {
-                    Image(systemName: assistant.state == .listeningCommand ? "stop.circle.fill" : "mic.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(assistant.state == .listeningCommand ? .red : .blue)
-                }
-            }
-
-            if !assistant.liveTranscript.isEmpty && (assistant.state == .listeningCommand || assistant.state == .thinking) {
-                Text("你：\(assistant.liveTranscript)")
-                    .font(.caption)
-                    .foregroundStyle(.cyan)
-                    .lineLimit(2)
-            }
-            if !assistant.lastAnswer.isEmpty {
-                Text("AI：\(assistant.lastAnswer)")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(3)
-            }
-            if player.didFinishEpisode, let quiz = player.currentEpisode?.quiz, !quiz.isEmpty {
-                Button {
-                    showSpokenQuiz = true
-                } label: {
-                    HStack {
-                        Image(systemName: "sparkles")
-                        Text("本集听完啦！点这里开始 2 分钟英文口语小测（\(quiz.count) 题）")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                    }
-                    .padding(10)
-                    .background(Color.orange.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundStyle(.orange)
-                }
-                .buttonStyle(.plain)
-            }
-
-            if let permErr = assistant.permissionError {
-                Text(permErr)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Color.white.opacity(0.05))
-    }
-
     // MARK: - Transcript Stream
 
     private func transcriptList(episode: EpisodeManifest) -> some View {
@@ -319,17 +244,111 @@ struct PlayerView: View {
         }
     }
 
-    // MARK: - Bottom Player Controls
+    private func formatTime(_ sec: Double) -> String {
+        let s = max(0, Int(sec))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
 
-    private func bottomPlayerControls(episode: EpisodeManifest) -> some View {
+// MARK: - Isolated Voice Assistant HUD (never invalidates transcript ScrollView)
+
+private struct VoiceAssistantBannerView: View {
+    let didFinishEpisode: Bool
+    let quizCount: Int
+    let onOpenQuiz: () -> Void
+
+    @EnvironmentObject var assistant: VoiceAssistantManager
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Button {
+                    settings.voiceMode = (settings.voiceMode == .alwaysOn) ? .earbudPinch : .alwaysOn
+                    assistant.syncModeWithSettings()
+                } label: {
+                    Label(
+                        settings.voiceMode.shortLabel,
+                        systemImage: settings.voiceMode == .alwaysOn ? "waveform.circle.fill" : "airpodspro"
+                    )
+                    .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(settings.voiceMode == .alwaysOn ? .green : .indigo)
+                .controlSize(.small)
+
+                Text(assistant.state.statusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                Button {
+                    assistant.triggerManualListening()
+                } label: {
+                    Image(systemName: assistant.state == .listeningCommand ? "stop.circle.fill" : "mic.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(assistant.state == .listeningCommand ? .red : .blue)
+                }
+            }
+
+            if !assistant.liveTranscript.isEmpty && (assistant.state == .listeningCommand || assistant.state == .thinking) {
+                Text("你：\(assistant.liveTranscript)")
+                    .font(.caption)
+                    .foregroundStyle(.cyan)
+                    .lineLimit(2)
+            }
+            if !assistant.lastAnswer.isEmpty {
+                Text("AI：\(assistant.lastAnswer)")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(3)
+            }
+            if didFinishEpisode && quizCount > 0 {
+                Button(action: onOpenQuiz) {
+                    HStack {
+                        Image(systemName: "sparkles")
+                        Text("本集听完啦！点这里开始 2 分钟英文口语小测（\(quizCount) 题）")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }
+                    .padding(10)
+                    .background(Color.orange.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundStyle(.orange)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let permErr = assistant.permissionError {
+                Text(permErr)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.05))
+    }
+}
+
+// MARK: - Isolated Bottom Scrubber Bar (only this tiny bar ticks with PlaybackClock)
+
+private struct BottomPlaybackBar: View {
+    @ObservedObject var player: AudioPlayerManager
+    @ObservedObject var clock: PlaybackClock
+    private let speeds: [Float] = [0.75, 1.0, 1.25, 1.5]
+
+    var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Text(formatTime(player.currentTime))
+                Text(formatTime(clock.currentTime))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Slider(
                     value: Binding(
-                        get: { player.currentTime },
+                        get: { clock.currentTime },
                         set: { player.seek(to: $0) }
                     ),
                     in: 0...max(player.duration, 1)

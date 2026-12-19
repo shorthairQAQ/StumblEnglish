@@ -61,9 +61,7 @@ final class FloatingSubtitlePiPManager: NSObject, ObservableObject {
             mode: mode,
             progress: "\(idx + 1)/\(ep.segments.count)"
         ) {
-            if displayLayer.status == .failed {
-                displayLayer.flush()
-            }
+            displayLayer.flush()
             displayLayer.enqueue(sampleBuffer)
         }
     }
@@ -214,7 +212,7 @@ final class FloatingSubtitlePiPManager: NSObject, ObservableObject {
 
         var timing = CMSampleTimingInfo(
             duration: CMTime(value: 1, timescale: 30),
-            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+            presentationTimeStamp: .zero,
             decodeTimeStamp: .invalid
         )
         var sampleBuffer: CMSampleBuffer?
@@ -224,10 +222,20 @@ final class FloatingSubtitlePiPManager: NSObject, ObservableObject {
             formatDescription: desc,
             sampleTiming: &timing,
             sampleBufferOut: &sampleBuffer
-        ) == noErr else {
+        ) == noErr, let sb = sampleBuffer else {
             return nil
         }
-        return sampleBuffer
+
+        // CRITICAL: Tell AVSampleBufferDisplayLayer to render immediately instead of waiting on a timebase
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true) {
+            let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(
+                dict,
+                Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
+            )
+        }
+        return sb
     }
 
     private static func uiColor(hex: String) -> UIColor {
@@ -316,7 +324,7 @@ final class PiPLayerContainerView: UIView {
 
     init(layer: AVSampleBufferDisplayLayer) {
         self.sampleLayer = layer
-        super.init(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+        super.init(frame: CGRect(x: 0, y: 0, width: 210, height: 60))
         self.layer.addSublayer(sampleLayer)
     }
 

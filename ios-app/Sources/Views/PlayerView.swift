@@ -31,8 +31,9 @@ struct PlayerView: View {
                 ZStack {
                     Color(red: 0.06, green: 0.07, blue: 0.09).ignoresSafeArea()
                     PiPHostView()
-                        .frame(width: 2, height: 2)
+                        .frame(width: 210, height: 60)
                         .opacity(0.01)
+                        .allowsHitTesting(false)
                 }
             )
             .navigationBarTitleDisplayMode(.inline)
@@ -268,7 +269,8 @@ struct PlayerView: View {
                                     wordLookupSegment = seg
                                 }
                             )
-                            .id(idx)
+                            .equatable()
+                        .id(idx)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -392,7 +394,7 @@ struct PlayerView: View {
 
 // MARK: - Segment Card
 
-private struct SegmentCard: View {
+private struct SegmentCard: View, Equatable {
     let segment: TranscriptSegment
     let speaker: SpeakerInfo
     let isCurrent: Bool
@@ -402,6 +404,13 @@ private struct SegmentCard: View {
     let onToggleBookmark: () -> Void
     let onTapPhrase: (PhraseNote) -> Void
     let onLookupWords: () -> Void
+
+    static func == (lhs: SegmentCard, rhs: SegmentCard) -> Bool {
+        lhs.segment.id == rhs.segment.id
+            && lhs.isCurrent == rhs.isCurrent
+            && lhs.isBookmarked == rhs.isBookmarked
+            && lhs.subtitleMode == rhs.subtitleMode
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

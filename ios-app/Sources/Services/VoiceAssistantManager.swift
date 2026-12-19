@@ -43,6 +43,15 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
     private var capturedTarget: TranscriptSegment?
     private var capturedContext: [TranscriptSegment] = []
     private var loudFrameCount = 0
+    private var lastLevelPublishTime: TimeInterval = 0
+
+    private func publishMicLevelThrottled(_ rms: Float) {
+        let now = Date.timeIntervalSinceReferenceDate
+        if now - lastLevelPublishTime >= 0.15 {
+            lastLevelPublishTime = now
+            liveMicLevel = rms
+        }
+    }
 
     private override init() {
         super.init()
@@ -154,7 +163,7 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
             let rms = Self.computeRMS(buffer: buffer)
             Task { @MainActor [weak self] in
                 guard let self, self.state == .monitoring else { return }
-                self.liveMicLevel = rms
+                self.publishMicLevelThrottled(rms)
                 let threshold = Float(AppSettings.shared.micRMSThreshold)
                 if rms >= threshold {
                     self.loudFrameCount += 1
@@ -201,7 +210,7 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             let rms = Self.computeRMS(buffer: buffer)
             Task { @MainActor [weak self] in
-                self?.liveMicLevel = rms
+                self?.publishMicLevelThrottled(rms)
             }
             // Only forward audio above minimal floor to reduce ambient chatter
             if rms >= Float(AppSettings.shared.micRMSThreshold) * 0.6 {
@@ -285,7 +294,7 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
             request.append(buffer)
             let rms = Self.computeRMS(buffer: buffer)
             Task { @MainActor [weak self] in
-                self?.liveMicLevel = rms
+                self?.publishMicLevelThrottled(rms)
             }
         }
 

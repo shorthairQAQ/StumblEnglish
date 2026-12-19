@@ -31,6 +31,7 @@ final class AudioPlayerManager: ObservableObject {
 
     private var player: AVPlayer?
     private var timeObserver: Any?
+    private var boundaryObserver: Any?
     private var clipEndTime: Double?
     private var clipCompletion: (() -> Void)?
     private var shadowingTimer: Timer?
@@ -84,10 +85,31 @@ final class AudioPlayerManager: ObservableObject {
         let newPlayer = AVPlayer(playerItem: item)
         player = newPlayer
 
-        let interval = CMTime(seconds: 0.1, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] cmTime in
             Task { @MainActor in
                 self?.handleTick(cmTime.seconds)
+            }
+        }
+
+        // Exact sentence-boundary observer so Dynamic Island & PiP update reliably even in background
+        let boundaryTimes = episode.segments.map {
+            NSValue(time: CMTime(seconds: max(0.01, $0.start), preferredTimescale: 600))
+        }
+        if !boundaryTimes.isEmpty {
+            boundaryObserver = newPlayer.addBoundaryTimeObserver(forTimes: boundaryTimes, queue: .main) { [weak self] in
+                Task { @MainActor in
+                    guard let self, let p = self.player else { return }
+                    let sec = p.currentTime().seconds
+                    guard sec.isFinite else { return }
+                    let idx = self.segmentIndex(at: sec + 0.05)
+                    if idx != self.currentSegmentIndex {
+                        self.currentSegmentIndex = idx
+                        self.updateNowPlayingInfo()
+                        LiveActivityManager.shared.updateIfActive(episode: self.currentEpisode, segmentIndex: idx, isPlaying: self.isPlaying)
+                        FloatingSubtitlePiPManager.shared.renderCurrentSubtitle()
+                    }
+                }
             }
         }
 
@@ -321,12 +343,18 @@ final class AudioPlayerManager: ObservableObject {
 
     private func updateCurrentSegmentIndex(for seconds: Double) {
         currentSegmentIndex = segmentIndex(at: seconds)
+        LiveActivityManager.shared.updateIfActive(episode: currentEpisode, segmentIndex: currentSegmentIndex, isPlaying: isPlaying)
+        FloatingSubtitlePiPManager.shared.renderCurrentSubtitle()
     }
 
     private func stopObserving() {
         if let obs = timeObserver {
             player?.removeTimeObserver(obs)
             timeObserver = nil
+        }
+        if let bObs = boundaryObserver {
+            player?.removeTimeObserver(bObs)
+            boundaryObserver = nil
         }
         if let endObs = endObserver {
             NotificationCenter.default.removeObserver(endObs)

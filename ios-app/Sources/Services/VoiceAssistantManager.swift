@@ -21,14 +21,21 @@ enum AssistantState: Equatable {
     }
 }
 
+/// Isolated mic level meter observed ONLY by SettingsView so monitoring never triggers App/PlayerView re-renders.
+@MainActor
+final class MicMeterModel: ObservableObject {
+    @Published var level: Float = 0
+}
+
 @MainActor
 final class VoiceAssistantManager: NSObject, ObservableObject {
     static let shared = VoiceAssistantManager()
 
+    let micMeter = MicMeterModel()
+
     @Published private(set) var state: AssistantState = .idle
     @Published private(set) var liveTranscript: String = ""
     @Published private(set) var lastAnswer: String = ""
-    @Published private(set) var liveMicLevel: Float = 0
     @Published private(set) var permissionError: String?
 
     private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
@@ -42,15 +49,15 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
     private var wasPlayingBeforeInterrupt = false
     private var capturedTarget: TranscriptSegment?
     private var capturedContext: [TranscriptSegment] = []
-    private var loudFrameCount = 0
-    private var lastLevelPublishTime: TimeInterval = 0
 
-    private func publishMicLevelThrottled(_ rms: Float) {
-        let now = Date.timeIntervalSinceReferenceDate
-        if now - lastLevelPublishTime >= 0.15 {
-            lastLevelPublishTime = now
-            liveMicLevel = rms
-        }
+    /// Accessed on audio render thread — avoids waking MainActor 44x/sec while scrolling
+    private nonisolated(unsafe) var bgLoudFrameCount = 0
+    private nonisolated(unsafe) var bgLastMeterUpdate: TimeInterval = 0
+    private nonisolated(unsafe) var bgThreshold: Float = 0.025
+    private nonisolated(unsafe) var bgMonitoringActive = false
+
+    func updateCachedThreshold(_ value: Double) {
+        bgThreshold = Float(value)
     }
 
     private override init() {
@@ -131,7 +138,9 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
             audioEngine.stop()
             audioEngine.inputNode.removeTap(onBus: 0)
         }
-        liveMicLevel = 0
+        bgMonitoringActive = false
+        bgLoudFrameCount = 0
+        micMeter.level = 0
     }
 
     // MARK: - Mode A: Always-On Monitoring
@@ -143,7 +152,9 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
         AudioPlayerManager.shared.configureAudioSession(forVoiceListening: true)
         state = .monitoring
         liveTranscript = ""
-        loudFrameCount = 0
+        bgLoudFrameCount = 0
+        bgThreshold = Float(AppSettings.shared.micRMSThreshold)
+        bgMonitoringActive = true
 
         let requireWake = AppSettings.shared.requireWakeWord
         if requireWake {
@@ -153,30 +164,36 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
         }
     }
 
-    /// Direct-interrupt monitor: watches microphone RMS level to detect wearer's close voice vs distant noise
+    /// Direct-interrupt monitor: computes RMS completely on background audio thread (zero MainActor wakeups while scrolling!)
     private func startVoiceActivityMonitor() {
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         inputNode.removeTap(onBus: 0)
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+            guard let self, self.bgMonitoringActive else { return }
             let rms = Self.computeRMS(buffer: buffer)
-            Task { @MainActor [weak self] in
-                guard let self, self.state == .monitoring else { return }
-                self.publishMicLevelThrottled(rms)
-                let threshold = Float(AppSettings.shared.micRMSThreshold)
-                if rms >= threshold {
-                    self.loudFrameCount += 1
-                    // Require ~3 consecutive loud buffers (~200ms) to ignore brief clicks/wind pops
-                    if self.loudFrameCount >= 3 {
-                        self.loudFrameCount = 0
+            let now = Date.timeIntervalSinceReferenceDate
+            if now - self.bgLastMeterUpdate >= 0.2 {
+                self.bgLastMeterUpdate = now
+                Task { @MainActor [weak self] in
+                    self?.micMeter.level = rms
+                }
+            }
+            if rms >= self.bgThreshold {
+                self.bgLoudFrameCount += 1
+                if self.bgLoudFrameCount >= 2 {
+                    self.bgLoudFrameCount = 0
+                    self.bgMonitoringActive = false
+                    Task { @MainActor [weak self] in
+                        guard let self, self.state == .monitoring else { return }
                         self.captureContextAndPause()
                         AudioServicesPlaySystemSound(1113)
                         self.startCommandRecognition()
                     }
-                } else {
-                    self.loudFrameCount = max(0, self.loudFrameCount - 1)
                 }
+            } else {
+                self.bgLoudFrameCount = max(0, self.bgLoudFrameCount - 1)
             }
         }
 
@@ -207,13 +224,17 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
         let format = inputNode.outputFormat(forBus: 0)
         inputNode.removeTap(onBus: 0)
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+            guard let self else { return }
             let rms = Self.computeRMS(buffer: buffer)
-            Task { @MainActor [weak self] in
-                self?.publishMicLevelThrottled(rms)
+            let now = Date.timeIntervalSinceReferenceDate
+            if now - self.bgLastMeterUpdate >= 0.2 {
+                self.bgLastMeterUpdate = now
+                Task { @MainActor [weak self] in
+                    self?.micMeter.level = rms
+                }
             }
-            // Only forward audio above minimal floor to reduce ambient chatter
-            if rms >= Float(AppSettings.shared.micRMSThreshold) * 0.6 {
+            if rms >= self.bgThreshold * 0.6 {
                 request.append(buffer)
             }
         }
@@ -290,11 +311,16 @@ final class VoiceAssistantManager: NSObject, ObservableObject {
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
             request.append(buffer)
+            guard let self else { return }
             let rms = Self.computeRMS(buffer: buffer)
-            Task { @MainActor [weak self] in
-                self?.publishMicLevelThrottled(rms)
+            let now = Date.timeIntervalSinceReferenceDate
+            if now - self.bgLastMeterUpdate >= 0.2 {
+                self.bgLastMeterUpdate = now
+                Task { @MainActor [weak self] in
+                    self?.micMeter.level = rms
+                }
             }
         }
 

@@ -45,20 +45,12 @@ struct SettingsView: View {
                             }
                         }
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("防路人音量阈值")
-                                Spacer()
-                                Text(String(format: "%.3f", settings.micRMSThreshold))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Slider(value: $settings.micRMSThreshold, in: 0.008...0.10, step: 0.002)
-                            ProgressView(value: min(Double(assistant.liveMicLevel) * 10, 1.0))
-                                .tint(Double(assistant.liveMicLevel) >= settings.micRMSThreshold ? .green : .gray)
-                            Text("当前实时音量指示（调高可过滤路人，调低更灵敏）")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                        MicThresholdRow(
+                            threshold: $settings.micRMSThreshold,
+                            meter: assistant.micMeter
+                        )
+                        .onChange(of: settings.micRMSThreshold) { _, newVal in
+                            assistant.updateCachedThreshold(newVal)
                         }
                     }
 
@@ -115,6 +107,29 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+        }
+    }
+}
+
+private struct MicThresholdRow: View {
+    @Binding var threshold: Double
+    @ObservedObject var meter: MicMeterModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("防路人音量阈值")
+                Spacer()
+                Text(String(format: "%.3f", threshold))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: $threshold, in: 0.008...0.10, step: 0.002)
+            ProgressView(value: min(Double(meter.level) * 10, 1.0))
+                .tint(Double(meter.level) >= threshold ? .green : .gray)
+            Text("当前实时音量指示（调高可过滤路人，调低更灵敏）")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 }

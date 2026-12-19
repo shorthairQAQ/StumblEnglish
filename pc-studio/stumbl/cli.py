@@ -164,3 +164,35 @@ def cmd_status() -> None:
 def cmd_serve(port: int | None) -> None:
     """Start local Wi-Fi sync server + QR code for iPhone."""
     run_server(port=port)
+
+
+@main.command("push-usb")
+@click.argument("ep_id", required=False)
+@click.option("--all", "all_eps", is_flag=True, help="Push all ready episodes to connected iPhone over USB")
+@click.option("--bundle-id", default=None, help="Override StumblEnglish iOS bundle ID")
+def cmd_push_usb(ep_id: str | None, all_eps: bool, bundle_id: str | None) -> None:
+    """Push ready episode(s) directly to iPhone over USB cable via pymobiledevice3."""
+    import subprocess
+
+    bid = bundle_id
+    if not bid:
+        out = subprocess.check_output(["uvx", "pymobiledevice3", "apps", "list"], text=True)
+        for line in out.splitlines():
+            if "com.personal.stumblenglish" in line and ":" in line:
+                bid = line.strip().strip('",: ')
+                break
+    if not bid:
+        raise click.ClickException("StumblEnglish app not found on connected iPhone. Plug in USB and unlock phone.")
+
+    targets = [d for d in list_local_episode_dirs() if json.loads((d / "episode.json").read_text(encoding="utf-8")).get("status") == "ready"] if all_eps else [_resolve_episode_dir(ep_id)]
+    if not targets:
+        raise click.ClickException("No ready episodes to push.")
+
+    for d in targets:
+        m = json.loads((d / "episode.json").read_text(encoding="utf-8"))
+        remote_dir = f"/Documents/Episodes/{m['id']}"
+        console.print(f"[cyan]Pushing over USB -> {m['title']} ({bid})[/cyan]")
+        subprocess.run(["uvx", "pymobiledevice3", "apps", "push", bid, str(d / "episode.json"), f"{remote_dir}/episode.json"], check=True)
+        subprocess.run(["uvx", "pymobiledevice3", "apps", "push", bid, str(d / m["audioFile"]), f"{remote_dir}/{m['audioFile']}"], check=True)
+        console.print(f"[green]Pushed:[/green] {m['id']}")
+

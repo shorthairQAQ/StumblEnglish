@@ -173,43 +173,77 @@ struct PlayerView: View {
 
     private func transcriptList(episode: EpisodeManifest) -> some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(episode.segments.enumerated()), id: \.element.id) { idx, seg in
-                        let isCurrent = idx == player.currentSegmentIndex
-                        let sp = episode.speakerInfo(for: seg.speaker)
-                        let bookmarked = store.isBookmarked(episodeId: episode.id, segmentId: seg.id)
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(episode.segments.enumerated()), id: \.element.id) { idx, seg in
+                            let isCurrent = idx == player.currentSegmentIndex
+                            let sp = episode.speakerInfo(for: seg.speaker)
+                            let bookmarked = store.isBookmarked(episodeId: episode.id, segmentId: seg.id)
 
-                        SegmentCard(
-                            segment: seg,
-                            speaker: sp,
-                            isCurrent: isCurrent,
-                            isBookmarked: bookmarked,
-                            subtitleMode: settings.subtitleMode,
-                            onTapSentence: {
-                                player.jumpToSegment(index: idx, autoPlay: true)
-                            },
-                            onToggleBookmark: {
-                                store.addOrUpdateBookmark(episode: episode, segment: seg)
-                            },
-                            onTapPhrase: { phrase in
-                                selectedPhrase = (phrase, seg)
-                            },
-                            onLookupWords: {
-                                wordLookupSegment = seg
+                            SegmentCard(
+                                segment: seg,
+                                speaker: sp,
+                                isCurrent: isCurrent,
+                                isBookmarked: bookmarked,
+                                subtitleMode: settings.subtitleMode,
+                                onTapSentence: {
+                                    player.jumpToSegment(index: idx, autoPlay: true)
+                                },
+                                onToggleBookmark: {
+                                    store.addOrUpdateBookmark(episode: episode, segment: seg)
+                                },
+                                onTapPhrase: { phrase in
+                                    selectedPhrase = (phrase, seg)
+                                },
+                                onLookupWords: {
+                                    wordLookupSegment = seg
+                                }
+                            )
+                            .id(idx)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .padding(.bottom, 64)
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { _ in
+                            if autoScroll {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    autoScroll = false
+                                }
                             }
-                        )
-                        .id(idx)
+                        }
+                )
+                .onChange(of: player.currentSegmentIndex) { _, newIdx in
+                    if autoScroll {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(newIdx, anchor: .center)
+                        }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
-            .onChange(of: player.currentSegmentIndex) { _, newIdx in
-                if autoScroll {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(newIdx, anchor: .center)
+
+                // Floating circular locate & follow button when user scrolled away
+                if !autoScroll {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.28)) {
+                            autoScroll = true
+                            proxy.scrollTo(player.currentSegmentIndex, anchor: .center)
+                        }
+                    } label: {
+                        Image(systemName: "scope")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .background(Color.blue, in: Circle())
+                            .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 4)
+                            .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
                     }
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 18)
+                    .transition(.scale.combined(with: .opacity))
                 }
             }
         }
@@ -332,7 +366,7 @@ private struct SegmentCard: View {
                 .buttonStyle(.plain)
             }
 
-            Text(segment.en)
+            Text(highlightedEnglishText)
                 .font(.body)
                 .foregroundStyle(.white)
                 .blur(radius: (subtitleMode == .blind && !isCurrent) ? 6 : 0)
@@ -381,6 +415,28 @@ private struct SegmentCard: View {
         )
         .contentShape(Rectangle())
         .onTapGesture(perform: onTapSentence)
+    }
+
+    private var highlightedEnglishText: AttributedString {
+        var attr = AttributedString(segment.en)
+        guard subtitleMode != .blind, let phrases = segment.phrases, !phrases.isEmpty else {
+            return attr
+        }
+        let lowerFull = segment.en.lowercased()
+        for phrase in phrases {
+            let target = phrase.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !target.isEmpty else { continue }
+            var searchStart = lowerFull.startIndex
+            while let range = lowerFull.range(of: target.lowercased(), range: searchStart..<lowerFull.endIndex) {
+                if let attrRange = Range(range, in: attr) {
+                    attr[attrRange].foregroundColor = .yellow
+                    attr[attrRange].font = .body.weight(.semibold)
+                    attr[attrRange].underlineStyle = .single
+                }
+                searchStart = range.upperBound
+            }
+        }
+        return attr
     }
 
     private func formatTime(_ sec: Double) -> String {

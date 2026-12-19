@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StumblEnglish Episode Package",
+  "type": "object",
+  "required": ["id", "podcast", "title", "duration", "audioFile", "status", "segments"],
+  "properties": {
+    "id": { "type": "string", "description": "Unique episode slug/id" },
+    "podcast": { "type": "string", "description": "Podcast show name, e.g. All Ears English" },
+    "title": { "type": "string", "description": "Episode title" },
+    "publishedAt": { "type": "string", "description": "ISO 8601 date string" },
+    "duration": { "type": "number", "description": "Audio duration in seconds" },
+    "audioFile": { "type": "string", "description": "Relative audio filename, e.g. audio.mp3" },
+    "coverUrl": { "type": "string" },
+    "introSkipSeconds": { "type": "number", "default": 0 },
+    "status": { "type": "string", "enum": ["raw", "transcribed", "ready"] },
+    "speakers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "color": { "type": "string" }
+        }
+      }
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "start", "end", "en"],
+        "properties": {
+          "id": { "type": "integer" },
+          "start": { "type": "number" },
+          "end": { "type": "number" },
+          "speaker": { "type": "string" },
+          "en": { "type": "string" },
+          "zh": { "type": "string" },
+          "words": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["w", "s", "e"],
+              "properties": {
+                "w": { "type": "string" },
+                "s": { "type": "number" },
+                "e": { "type": "number" }
+              }
+            }
+          },
+          "phrases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["text", "meaning"],
+              "properties": {
+                "text": { "type": "string" },
+                "meaning": { "type": "string" },
+                "explanation": { "type": "string" },
+                "example": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "quiz": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["questionEn", "questionZh"],
+        "properties": {
+          "questionEn": { "type": "string" },
+          "questionZh": { "type": "string" },
+          "targetPhrases": { "type": "array", "items": { "type": "string" } },
+          "sampleAnswer": { "type": "string" }
+        }
+      }
+    }
+  }
+}

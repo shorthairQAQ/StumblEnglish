@@ -1,0 +1,25 @@
+{
+  "podcasts": [
+    {
+      "id": "all-ears-english",
+      "name": "All Ears English",
+      "rss": "https://feeds.megaphone.fm/allearsenglish",
+      "intro_skip_seconds": 25
+    }
+  ],
+  "whisper": {
+    "model": "large-v3-turbo",
+    "device": "cuda",
+    "compute_type": "float16",
+    "language": "en"
+  },
+  "api_translation": {
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key": "",
+    "model": "deepseek-chat"
+  },
+  "sync_server": {
+    "host": "0.0.0.0",
+    "port": 8765
+  }
+}

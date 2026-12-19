@@ -1,0 +1,546 @@
+import SwiftUI
+
+struct PlayerView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var store: EpisodeStore
+    @EnvironmentObject var player: AudioPlayerManager
+    @EnvironmentObject var assistant: VoiceAssistantManager
+    @EnvironmentObject var settings: AppSettings
+
+    @State private var selectedPhrase: (phrase: PhraseNote, segment: TranscriptSegment)?
+    @State private var wordLookupSegment: TranscriptSegment?
+    @State private var autoScroll = true
+
+    private let speeds: [Float] = [0.75, 1.0, 1.25, 1.5]
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let ep = player.currentEpisode {
+                    topControls(episode: ep)
+                    voiceAssistantBanner
+                    transcriptList(episode: ep)
+                    bottomPlayerControls(episode: ep)
+                } else {
+                    ContentUnavailableView("未加载播客", systemImage: "headphones")
+                }
+            }
+            .background(Color(red: 0.06, green: 0.07, blue: 0.09).ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.headline)
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text(player.currentEpisode?.title ?? "播放中")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("15 分钟后停止") { player.setSleepTimer(minutes: 15) }
+                        Button("30 分钟后停止") { player.setSleepTimer(minutes: 30) }
+                        Button("关闭定时") { player.setSleepTimer(minutes: nil) }
+                    } label: {
+                        Image(systemName: player.sleepTimerRemainingSeconds == nil ? "moon" : "moon.fill")
+                    }
+                }
+            }
+            .sheet(item: Binding(
+                get: { selectedPhrase?.phrase },
+                set: { if $0 == nil { selectedPhrase = nil } }
+            )) { phrase in
+                if let ep = player.currentEpisode, let seg = selectedPhrase?.segment {
+                    PhraseDetailSheet(phrase: phrase, episode: ep, segment: seg)
+                        .presentationDetents([.medium])
+                }
+            }
+            .sheet(item: $wordLookupSegment) { seg in
+                if let ep = player.currentEpisode {
+                    WordLookupSheet(episode: ep, segment: seg)
+                        .presentationDetents([.medium, .large])
+                }
+            }
+        }
+    }
+
+    // MARK: - Top controls
+
+    private func topControls(episode: EpisodeManifest) -> some View {
+        HStack(spacing: 8) {
+            Picker("字幕", selection: Binding(
+                get: { settings.subtitleMode },
+                set: { settings.subtitleMode = $0 }
+            )) {
+                ForEach(SubtitleDisplayMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 180)
+
+            Spacer()
+
+            if episode.effectiveIntroSkip > 5 {
+                Button {
+                    player.skipIntro()
+                } label: {
+                    Label("跳片头", systemImage: "forward.end")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Button {
+                autoScroll.toggle()
+            } label: {
+                Image(systemName: autoScroll ? "arrow.down.to.line.compact" : "hand.raised")
+                    .font(.caption)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(autoScroll ? .blue : .gray)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - Voice Assistant HUD
+
+    private var voiceAssistantBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Button {
+                    settings.voiceMode = (settings.voiceMode == .alwaysOn) ? .earbudPinch : .alwaysOn
+                    assistant.syncModeWithSettings()
+                } label: {
+                    Label(
+                        settings.voiceMode.shortLabel,
+                        systemImage: settings.voiceMode == .alwaysOn ? "waveform.circle.fill" : "airpodspro"
+                    )
+                    .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(settings.voiceMode == .alwaysOn ? .green : .indigo)
+                .controlSize(.small)
+
+                Text(assistant.state.statusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                Button {
+                    assistant.triggerManualListening()
+                } label: {
+                    Image(systemName: assistant.state == .listeningCommand ? "stop.circle.fill" : "mic.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(assistant.state == .listeningCommand ? .red : .blue)
+                }
+            }
+
+            if !assistant.liveTranscript.isEmpty && (assistant.state == .listeningCommand || assistant.state == .thinking) {
+                Text("你：\(assistant.liveTranscript)")
+                    .font(.caption)
+                    .foregroundStyle(.cyan)
+                    .lineLimit(2)
+            }
+            if !assistant.lastAnswer.isEmpty {
+                Text("AI：\(assistant.lastAnswer)")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(3)
+            }
+            if let permErr = assistant.permissionError {
+                Text(permErr)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.05))
+    }
+
+    // MARK: - Transcript Stream
+
+    private func transcriptList(episode: EpisodeManifest) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(episode.segments.enumerated()), id: \.element.id) { idx, seg in
+                        let isCurrent = idx == player.currentSegmentIndex
+                        let sp = episode.speakerInfo(for: seg.speaker)
+                        let bookmarked = store.isBookmarked(episodeId: episode.id, segmentId: seg.id)
+
+                        SegmentCard(
+                            segment: seg,
+                            speaker: sp,
+                            isCurrent: isCurrent,
+                            isBookmarked: bookmarked,
+                            subtitleMode: settings.subtitleMode,
+                            onTapSentence: {
+                                player.jumpToSegment(index: idx, autoPlay: true)
+                            },
+                            onToggleBookmark: {
+                                store.addOrUpdateBookmark(episode: episode, segment: seg)
+                            },
+                            onTapPhrase: { phrase in
+                                selectedPhrase = (phrase, seg)
+                            },
+                            onLookupWords: {
+                                wordLookupSegment = seg
+                            }
+                        )
+                        .id(idx)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            .onChange(of: player.currentSegmentIndex) { _, newIdx in
+                if autoScroll {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        proxy.scrollTo(newIdx, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Bottom Player Controls
+
+    private func bottomPlayerControls(episode: EpisodeManifest) -> some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(formatTime(player.currentTime))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Slider(
+                    value: Binding(
+                        get: { player.currentTime },
+                        set: { player.seek(to: $0) }
+                    ),
+                    in: 0...max(player.duration, 1)
+                )
+                Text(formatTime(player.duration))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 22) {
+                Button {
+                    let curIdx = speeds.firstIndex(of: player.playbackRate) ?? 1
+                    player.playbackRate = speeds[(curIdx + 1) % speeds.count]
+                } label: {
+                    Text(String(format: "%.2gx", player.playbackRate))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .frame(width: 44)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    player.previousSentence()
+                } label: {
+                    Image(systemName: "backward.end.fill")
+                        .font(.title2)
+                }
+
+                Button {
+                    player.togglePlayPause()
+                } label: {
+                    Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 46))
+                }
+
+                Button {
+                    player.nextSentence()
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.title2)
+                }
+
+                Button {
+                    player.isSingleSentenceLoop.toggle()
+                } label: {
+                    Image(systemName: "repeat.1")
+                        .font(.title3)
+                        .foregroundStyle(player.isSingleSentenceLoop ? .blue : .secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+    }
+
+    private func formatTime(_ sec: Double) -> String {
+        let s = max(0, Int(sec))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// MARK: - Segment Card
+
+private struct SegmentCard: View {
+    let segment: TranscriptSegment
+    let speaker: SpeakerInfo
+    let isCurrent: Bool
+    let isBookmarked: Bool
+    let subtitleMode: SubtitleDisplayMode
+    let onTapSentence: () -> Void
+    let onToggleBookmark: () -> Void
+    let onTapPhrase: (PhraseNote) -> Void
+    let onLookupWords: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(speaker.name)
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(speaker.swiftUIColor.opacity(0.85), in: Capsule())
+                    .foregroundStyle(.white)
+
+                Text(formatTime(segment.start))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button(action: onLookupWords) {
+                    Image(systemName: "character.book.closed")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onToggleBookmark) {
+                    Image(systemName: isBookmarked ? "star.fill" : "star")
+                        .font(.caption)
+                        .foregroundStyle(isBookmarked ? .yellow : .secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(segment.en)
+                .font(.body)
+                .foregroundStyle(.white)
+                .blur(radius: (subtitleMode == .blind && !isCurrent) ? 6 : 0)
+
+            if subtitleMode == .bilingual, let zh = segment.zh, !zh.isEmpty {
+                Text(zh)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.68))
+            }
+
+            if let phrases = segment.phrases, !phrases.isEmpty, subtitleMode != .blind {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(phrases) { phrase in
+                            Button {
+                                onTapPhrase(phrase)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(phrase.text)
+                                        .font(.caption.weight(.semibold))
+                                    Text("· \(phrase.meaning)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.8))
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.yellow.opacity(0.16), in: Capsule())
+                                .overlay(Capsule().stroke(Color.yellow.opacity(0.45), lineWidth: 0.8))
+                                .foregroundStyle(.yellow)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isCurrent ? Color.blue.opacity(0.18) : Color.white.opacity(0.03))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(isCurrent ? Color.blue.opacity(0.55) : Color.clear, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTapSentence)
+    }
+
+    private func formatTime(_ sec: Double) -> String {
+        let s = max(0, Int(sec))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// MARK: - Phrase Detail Sheet
+
+private struct PhraseDetailSheet: View {
+    let phrase: PhraseNote
+    let episode: EpisodeManifest
+    let segment: TranscriptSegment
+    @EnvironmentObject var store: EpisodeStore
+    @State private var saved = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(phrase.text)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.yellow)
+
+                    Text(phrase.meaning)
+                        .font(.headline)
+
+                    if let exp = phrase.explanation, !exp.isEmpty {
+                        Text(exp)
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let ex = phrase.example, !ex.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("地道例句")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.blue)
+                            Text(ex)
+                                .font(.subheadline)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    }
+
+                    Button {
+                        store.addOrUpdateBookmark(episode: episode, segment: segment, extraPhrase: phrase)
+                        saved = true
+                    } label: {
+                        Label(saved ? "已加入“加关注”收藏夹" : "收藏到“加关注”", systemImage: saved ? "checkmark.circle.fill" : "star.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(saved ? .green : .yellow)
+                    .foregroundStyle(.black)
+                }
+                .padding()
+            }
+            .navigationTitle("地道表达解析")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+// MARK: - Word Lookup Sheet (tap any single word in sentence)
+
+private struct WordLookupSheet: View {
+    let episode: EpisodeManifest
+    let segment: TranscriptSegment
+    @EnvironmentObject var store: EpisodeStore
+    @State private var selectedWord: String = ""
+    @State private var definition: String = ""
+    @State private var isLoading = false
+
+    private var words: [String] {
+        segment.en
+            .components(separatedBy: CharacterSet.whitespacesAndNewlines)
+            .map { $0.trimmingCharacters(in: CharacterSet.punctuationCharacters) }
+            .filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("点击任意单词查询语境释义：")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                FlowWordsGrid(words: words, selected: selectedWord) { word in
+                    selectedWord = word
+                    Task {
+                        isLoading = true
+                        defer { isLoading = false }
+                        do {
+                            definition = try await LLMService.shared.lookupWord(word: word, inSentence: segment.en)
+                        } catch {
+                            definition = error.localizedDescription
+                        }
+                    }
+                }
+
+                Divider()
+
+                if isLoading {
+                    ProgressView("AI 查词中...")
+                } else if !definition.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(selectedWord)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.cyan)
+                        Text(definition)
+                            .font(.body)
+                        Button {
+                            let note = PhraseNote(text: selectedWord, meaning: definition, explanation: nil, example: nil)
+                            store.addOrUpdateBookmark(episode: episode, segment: segment, extraPhrase: note)
+                        } label: {
+                            Label("收藏该词与原句", systemImage: "star.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                }
+
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("逐词点查")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+private struct FlowWordsGrid: View {
+    let words: [String]
+    let selected: String
+    let onTap: (String) -> Void
+
+    private let columns = [GridItem(.adaptive(minimum: 72), spacing: 8)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+            ForEach(Array(words.enumerated()), id: \.offset) { _, word in
+                Button {
+                    onTap(word)
+                } label: {
+                    Text(word)
+                        .font(.subheadline)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            selected == word ? Color.blue : Color.white.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}

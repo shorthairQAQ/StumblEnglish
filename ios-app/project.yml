@@ -19,6 +19,7 @@ targets:
     sources:
       - path: Shared
       - path: Sources
+      - path: Resources/Assets.xcassets
     dependencies:
       - target: StumblWidget
         embed: true
@@ -27,6 +28,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.stumblenglish
         PRODUCT_NAME: StumblEnglish
         INFOPLIST_FILE: Resources/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""

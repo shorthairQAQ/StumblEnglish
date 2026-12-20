@@ -1,6 +1,12 @@
-# StumblEnglish
+<p align="center">
+  <img src="ios-app/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="120" alt="StumblEnglish App Icon" />
+</p>
 
-> 自己写的一套**离线双语英语播客 + 通勤免掏手机 AI 语音助教**系统（Windows GPU 批量预处理端 + 原生 iOS SwiftUI 客户端）。
+<h1 align="center">StumblEnglish</h1>
+
+<p align="center">
+  自己写的一套<strong>离线双语英语播客 + 通勤免掏手机 AI 语音助教</strong>系统（Windows GPU 批量预处理端 + 原生 iOS SwiftUI 客户端）
+</p>
 
 ## 为什么做这个项目
 

@@ -23,7 +23,7 @@ from rich.progress import (
     TransferSpeedColumn,
 )
 
-from .config import ensure_episodes_dir
+from .config import ensure_episodes_dir, slugify
 
 console = Console()
 
@@ -142,7 +142,8 @@ def download_episode(
         raise ValueError(f"No audio URL found for episode: {entry.get('title')}")
 
     ep_id = _slugify(entry["title"])
-    ep_dir = ensure_episodes_dir() / ep_id
+    podcast_slug = slugify(podcast_name)
+    ep_dir = ensure_episodes_dir() / podcast_slug / ep_id
     ep_dir.mkdir(parents=True, exist_ok=True)
 
     ext = ".m4a" if ".m4a" in audio_url.lower().split("?")[0] else ".mp3"
@@ -237,7 +238,8 @@ def import_local_audio(
 
     ep_title = title or src_path.stem
     ep_id = _slugify(ep_title)
-    ep_dir = ensure_episodes_dir() / ep_id
+    podcast_slug = slugify(podcast_name)
+    ep_dir = ensure_episodes_dir() / podcast_slug / ep_id
     ep_dir.mkdir(parents=True, exist_ok=True)
 
     audio_filename = f"audio{src_path.suffix.lower() or '.mp3'}"

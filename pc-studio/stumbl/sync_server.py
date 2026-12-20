@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from rich.console import Console
 
-from .config import EPISODES_DIR, list_local_episode_dirs, load_config
+from .config import find_episode_dir, list_local_episode_dirs, load_config
 
 console = Console()
 
@@ -64,19 +64,18 @@ def api_list_episodes(include_unready: bool = False) -> dict[str, Any]:
 
 @app.get("/api/episodes/{ep_id}/manifest")
 def api_episode_manifest(ep_id: str) -> dict[str, Any]:
-    manifest_path = EPISODES_DIR / ep_id / "episode.json"
-    if not manifest_path.exists():
+    ep_dir = find_episode_dir(ep_id)
+    if not ep_dir:
         raise HTTPException(status_code=404, detail="Episode not found")
-    return json.loads(manifest_path.read_text(encoding="utf-8"))
+    return json.loads((ep_dir / "episode.json").read_text(encoding="utf-8"))
 
 
 @app.get("/api/episodes/{ep_id}/audio")
 def api_episode_audio(ep_id: str) -> FileResponse:
-    ep_dir = EPISODES_DIR / ep_id
-    manifest_path = ep_dir / "episode.json"
-    if not manifest_path.exists():
+    ep_dir = find_episode_dir(ep_id)
+    if not ep_dir:
         raise HTTPException(status_code=404, detail="Episode not found")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads((ep_dir / "episode.json").read_text(encoding="utf-8"))
     audio_path = ep_dir / manifest["audioFile"]
     if not audio_path.exists():
         raise HTTPException(status_code=404, detail="Audio file not found")
@@ -86,10 +85,10 @@ def api_episode_audio(ep_id: str) -> FileResponse:
 
 @app.get("/api/episodes/{ep_id}/bundle.zip")
 def api_episode_bundle(ep_id: str) -> StreamingResponse:
-    ep_dir = EPISODES_DIR / ep_id
-    manifest_path = ep_dir / "episode.json"
-    if not manifest_path.exists():
+    ep_dir = find_episode_dir(ep_id)
+    if not ep_dir:
         raise HTTPException(status_code=404, detail="Episode not found")
+    manifest_path = ep_dir / "episode.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     audio_path = ep_dir / manifest["audioFile"]
     if not audio_path.exists():
@@ -149,8 +148,7 @@ def index() -> str:
 
 @app.get("/play/{ep_id}", response_class=HTMLResponse)
 def play_page(ep_id: str) -> str:
-    manifest_path = EPISODES_DIR / ep_id / "episode.json"
-    if not manifest_path.exists():
+    if not find_episode_dir(ep_id):
         raise HTTPException(status_code=404, detail="Episode not found")
     return f"""<!doctype html>
 <html lang="zh">

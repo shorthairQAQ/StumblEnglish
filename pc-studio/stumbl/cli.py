@@ -7,7 +7,7 @@ import click
 from rich.console import Console
 from rich.table import Table
 
-from .config import EPISODES_DIR, list_local_episode_dirs, load_config
+from .config import find_episode_dir, list_local_episode_dirs, load_config
 from .rss import download_episode, fetch_rss_entries, import_local_audio
 from .sync_server import run_server
 from .transcribe import transcribe_episode
@@ -30,8 +30,8 @@ def _get_podcast_cfg(podcast_id: str | None) -> dict:
 
 def _resolve_episode_dir(ep_id: str | None) -> Path:
     if ep_id:
-        d = EPISODES_DIR / ep_id
-        if not (d / "episode.json").exists():
+        d = find_episode_dir(ep_id)
+        if not d:
             raise click.ClickException(f"Episode not found: {ep_id}")
         return d
     dirs = list_local_episode_dirs()
@@ -177,9 +177,10 @@ def cmd_push_usb(ep_id: str | None, all_eps: bool, bundle_id: str | None) -> Non
     bid = bundle_id
     if not bid:
         out = subprocess.check_output(["uvx", "pymobiledevice3", "apps", "list"], text=True)
-        for line in out.splitlines():
-            if "com.personal.stumblenglish" in line and ":" in line:
-                bid = line.strip().strip('",: ')
+        apps_map = json.loads(out)
+        for key in apps_map:
+            if "com.personal.stumblenglish" in key:
+                bid = key
                 break
     if not bid:
         raise click.ClickException("StumblEnglish app not found on connected iPhone. Plug in USB and unlock phone.")
@@ -190,9 +191,7 @@ def cmd_push_usb(ep_id: str | None, all_eps: bool, bundle_id: str | None) -> Non
 
     for d in targets:
         m = json.loads((d / "episode.json").read_text(encoding="utf-8"))
-        remote_dir = f"/Documents/Episodes/{m['id']}"
         console.print(f"[cyan]Pushing over USB -> {m['title']} ({bid})[/cyan]")
-        subprocess.run(["uvx", "pymobiledevice3", "apps", "push", bid, str(d / "episode.json"), f"{remote_dir}/episode.json"], check=True)
-        subprocess.run(["uvx", "pymobiledevice3", "apps", "push", bid, str(d / m["audioFile"]), f"{remote_dir}/{m['audioFile']}"], check=True)
+        subprocess.run(["uvx", "pymobiledevice3", "apps", "push", bid, str(d), "/Documents/Episodes"], check=True)
         console.print(f"[green]Pushed:[/green] {m['id']}")
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="ios-app/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="120" alt="StumblEnglish App Icon" />
+  <img src="docs/screenshots/app-icon-rounded.png" width="116" alt="StumblEnglish App Icon" />
 </p>
 
 <h1 align="center">StumblEnglish</h1>
